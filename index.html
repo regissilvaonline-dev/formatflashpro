@@ -152,11 +152,31 @@
 
       <!-- Video Player Container -->
       <div class="relative w-full max-w-3xl my-10 px-2 sm:px-0">
-        <div id="hero-video-wrapper" class="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl shadow-blue-500/10 aspect-video">
+        <div id="hero-video-wrapper" class="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl shadow-blue-500/10 aspect-video select-none">
+          <!-- YouTube IFrame container (pointer-events-none blocks YouTube hover UI & logo) -->
+          <div class="absolute inset-0 pointer-events-none">
+            <div id="hero-yt-player" class="w-full h-full"></div>
+          </div>
+
+          <!-- Transparent click shield during playback -->
+          <div
+            id="hero-video-shield"
+            onclick="toggleHeroVideo()"
+            class="hidden absolute inset-0 z-10 cursor-pointer bg-transparent"
+            aria-label="Pausar vídeo"
+          ></div>
+
+          <!-- Subtle progress bar -->
+          <div id="hero-video-progress-wrap" class="hidden absolute bottom-0 left-0 right-0 h-1 bg-slate-950/60 z-20 pointer-events-none">
+            <div id="hero-video-progress" class="h-full bg-blue-500 transition-all duration-300" style="width: 0%"></div>
+          </div>
+
+          <!-- Clean cover (initial + paused/ended) -->
           <button
+            id="hero-video-cover"
             type="button"
-            onclick="playHeroVideo()"
-            class="group relative w-full h-full block cursor-pointer focus:outline-none"
+            onclick="toggleHeroVideo()"
+            class="group absolute inset-0 z-20 w-full h-full block cursor-pointer focus:outline-none"
             aria-label="Reproduzir vídeo demonstrativo"
           >
             <img
@@ -165,9 +185,12 @@
               alt="Format Flash PRO - Vídeo Demonstrativo"
               class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
             >
-            <div class="absolute inset-0 bg-slate-950/25 group-hover:bg-slate-950/15 transition-colors flex items-center justify-center">
+            <div class="absolute inset-0 bg-slate-950/30 group-hover:bg-slate-950/20 transition-colors flex flex-col items-center justify-center gap-3">
               <span class="relative flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full bg-blue-600/95 text-white shadow-2xl shadow-blue-600/40 ring-4 ring-white/25 transition-transform duration-300 group-hover:scale-110">
                 <i data-lucide="play" class="h-7 w-7 sm:h-9 sm:w-9 fill-white text-white ml-1"></i>
+              </span>
+              <span id="hero-video-resume-badge" class="hidden px-3 py-1 rounded-full bg-slate-950/80 text-white text-xs font-semibold border border-white/15">
+                Clique para continuar assistindo
               </span>
             </div>
           </button>
@@ -1440,10 +1463,129 @@
       setInterval(triggerNotification, 14000);
     }, 4000);
 
-    function playHeroVideo() {
-      const wrapper = document.getElementById('hero-video-wrapper');
-      if (!wrapper) return;
-      wrapper.innerHTML = '<iframe class="w-full h-full" src="https://www.youtube.com/embed/E8cqflaSQVo?autoplay=1&controls=0&rel=0&playsinline=1&iv_load_policy=3" title="Format Flash PRO - Vídeo Demonstrativo" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+    let heroYtPlayer = null;
+    let heroVideoStarted = false;
+    let heroVideoPlaying = false;
+    let heroProgressTimer = null;
+
+    function disableHeroCaptions(player) {
+      try {
+        if (player && typeof player.unloadModule === 'function') {
+          player.unloadModule('captions');
+          player.unloadModule('cc');
+        }
+        if (player && typeof player.setOption === 'function') {
+          player.setOption('captions', 'track', {});
+          player.setOption('cc', 'track', {});
+        }
+      } catch (e) {}
+    }
+
+    function setHeroPlayingUI(playing) {
+      heroVideoPlaying = playing;
+      const cover = document.getElementById('hero-video-cover');
+      const shield = document.getElementById('hero-video-shield');
+      const progressWrap = document.getElementById('hero-video-progress-wrap');
+      const resumeBadge = document.getElementById('hero-video-resume-badge');
+
+      if (playing) {
+        if (cover) cover.classList.add('hidden');
+        if (shield) shield.classList.remove('hidden');
+        if (progressWrap) progressWrap.classList.remove('hidden');
+        if (!heroProgressTimer) {
+          heroProgressTimer = setInterval(() => {
+            if (heroYtPlayer && typeof heroYtPlayer.getCurrentTime === 'function' && typeof heroYtPlayer.getDuration === 'function') {
+              const dur = heroYtPlayer.getDuration();
+              const bar = document.getElementById('hero-video-progress');
+              if (dur > 0 && bar) {
+                bar.style.width = ((heroYtPlayer.getCurrentTime() / dur) * 100) + '%';
+              }
+            }
+          }, 300);
+        }
+      } else {
+        if (cover) cover.classList.remove('hidden');
+        if (shield) shield.classList.add('hidden');
+        if (heroVideoStarted && resumeBadge) resumeBadge.classList.remove('hidden');
+      }
+    }
+
+    function initHeroYtPlayer() {
+      if (heroYtPlayer) {
+        heroYtPlayer.playVideo();
+        return;
+      }
+
+      const playerVars = {
+        autoplay: 1,
+        controls: 0,
+        rel: 0,
+        iv_load_policy: 3,
+        fs: 0,
+        cc_load_policy: 0,
+        disablekb: 1,
+        playsinline: 1
+      };
+
+      if (window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file:')) {
+        playerVars.origin = window.location.origin;
+      }
+
+      heroYtPlayer = new YT.Player('hero-yt-player', {
+        width: '100%',
+        height: '100%',
+        videoId: 'E8cqflaSQVo',
+        playerVars: playerVars,
+        events: {
+          onReady: function(event) {
+            disableHeroCaptions(event.target);
+            event.target.playVideo();
+          },
+          onStateChange: function(event) {
+            if (event.data === YT.PlayerState.PLAYING) {
+              disableHeroCaptions(event.target);
+              heroVideoStarted = true;
+              setHeroPlayingUI(true);
+            } else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+              setHeroPlayingUI(false);
+            }
+          }
+        }
+      });
+    }
+
+    function toggleHeroVideo() {
+      if (!heroVideoStarted && !heroYtPlayer) {
+        heroVideoStarted = true;
+        setHeroPlayingUI(true);
+
+        if (window.YT && window.YT.Player) {
+          initHeroYtPlayer();
+          return;
+        }
+
+        if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+          const tag = document.createElement('script');
+          tag.src = 'https://www.youtube.com/iframe_api';
+          document.head.appendChild(tag);
+        }
+
+        const prevReady = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = function() {
+          if (typeof prevReady === 'function') prevReady();
+          initHeroYtPlayer();
+        };
+        return;
+      }
+
+      if (!heroYtPlayer) return;
+      if (heroVideoPlaying) {
+        heroYtPlayer.pauseVideo();
+        setHeroPlayingUI(false);
+      } else {
+        heroYtPlayer.playVideo();
+        setHeroPlayingUI(true);
+      }
     }
   </script>
 </body>
